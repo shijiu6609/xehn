@@ -440,13 +440,26 @@ func (s *clientSettings) normalize() {
 	// shipped defaults are forced on every load and save. A hand-edited file
 	// cannot re-enable a knob the UI can no longer show or explain.
 	s.APIPort = core.DefaultAPIPort
-	s.MTU = 0
-	s.TimeoutSec = 2
-	s.Rescan = false
 	s.AutoRepair = true
+	// DNS stays internalized: leak protection is a safety default rather than a
+	// preference, so a hand-edited file cannot switch it off or point the
+	// resolvers outside the tunnel.
 	s.DNSCustom = ""
 	s.DNSOff = false
 	s.DNSLeak = true
+	// Tuning knobs are honoured again, so a hand-edited settings.json can pin an
+	// MTU, widen the probe timeout or rescan before connecting instead of having
+	// the loader reset the value on every save. Anything outside the supported
+	// range falls back to the shipped default rather than reaching the renderer,
+	// so a typo cannot produce a config the core rejects.
+	if s.MTU != 0 && (s.MTU < mtuMin || s.MTU > mtuMax) {
+		s.MTU = 0
+	}
+	if s.TimeoutSec < 1 || s.TimeoutSec > 60 {
+		s.TimeoutSec = 2
+	}
+	// Rescan is a plain bool: an absent key decodes to false, which is the
+	// shipped default, so there is nothing to force.
 
 	// LAN credentials: a colon is the user/password separator inside mihomo's
 	// single "user:pass" entry, so it cannot appear in either half; both are

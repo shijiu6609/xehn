@@ -115,17 +115,14 @@ func TestSettingsNormalize(t *testing.T) {
 	}
 }
 
-// TestSettingsInternalized pins the knobs the settings page no longer exposes:
-// a hand-edited file may carry any of them, but load/save must force the shipped
-// defaults so the UI never shows a state it cannot explain or change back.
+// TestSettingsInternalized pins the knobs that stay forced: the settings page no
+// longer exposes them, so load/save must apply the shipped defaults and the UI
+// never shows a state it cannot explain or change back.
 func TestSettingsInternalized(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("WARP_CLIENT_HOME", dir)
 	raw := `{
 		"api_port": 12345,
-		"mtu": 1400,
-		"timeout_sec": 30,
-		"rescan": true,
 		"auto_repair": false,
 		"dns_custom": "9.9.9.9",
 		"dns_off": true,
@@ -138,11 +135,8 @@ func TestSettingsInternalized(t *testing.T) {
 	if s.APIPort == 12345 {
 		t.Errorf("api port = %d, want the internalized default", s.APIPort)
 	}
-	if s.MTU != 0 || s.TimeoutSec != 2 {
-		t.Errorf("mtu/timeout = %d/%d, want 0/2", s.MTU, s.TimeoutSec)
-	}
-	if s.Rescan || !s.AutoRepair {
-		t.Errorf("rescan/autoRepair = %t/%t, want false/true", s.Rescan, s.AutoRepair)
+	if !s.AutoRepair {
+		t.Error("autoRepair = false, want the internalized always-on true")
 	}
 	if s.DNSCustom != "" || s.DNSOff || !s.DNSLeak {
 		t.Errorf("dns = %q/off=%t/leak=%t, want empty/false/true", s.DNSCustom, s.DNSOff, s.DNSLeak)
@@ -152,8 +146,48 @@ func TestSettingsInternalized(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := loadSettings()
-	if out.DNSCustom != "" || out.DNSOff || !out.DNSLeak || out.MTU != 0 {
+	if out.DNSCustom != "" || out.DNSOff || !out.DNSLeak || !out.AutoRepair {
 		t.Errorf("save/load drifted: %+v", out)
+	}
+}
+
+// TestSettingsTuningKnobsHonoured pins the tuning knobs that are read from the
+// file again: mtu, timeout_sec and rescan must survive a load/save cycle, and a
+// value outside the supported range must fall back to the shipped default
+// instead of reaching the renderer.
+func TestSettingsTuningKnobsHonoured(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("WARP_CLIENT_HOME", dir)
+	raw := `{"mtu": 1400, "timeout_sec": 4, "rescan": true}`
+	if err := os.WriteFile(filepath.Join(dir, settingsName), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := loadSettings()
+	if s.MTU != 1400 || s.TimeoutSec != 4 || !s.Rescan {
+		t.Fatalf("mtu/timeout/rescan = %d/%d/%t, want 1400/4/true", s.MTU, s.TimeoutSec, s.Rescan)
+	}
+	// They must survive the write path too, or the next launch resets them.
+	if err := saveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if out := loadSettings(); out.MTU != 1400 || out.TimeoutSec != 4 || !out.Rescan {
+		t.Errorf("save/load drifted: %+v", out)
+	}
+
+	// Out-of-range values fall back rather than rendering a config the core
+	// rejects: an mtu outside [mtuMin, mtuMax], and a timeout that would either
+	// hang a scan for minutes or disable it.
+	for _, bad := range []string{
+		`{"mtu": 100, "timeout_sec": 900}`,
+		`{"mtu": 9000, "timeout_sec": 0}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, settingsName), []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s := loadSettings()
+		if s.MTU != 0 || s.TimeoutSec != 2 {
+			t.Errorf("%s -> mtu/timeout = %d/%d, want the 0/2 defaults", bad, s.MTU, s.TimeoutSec)
+		}
 	}
 }
 
